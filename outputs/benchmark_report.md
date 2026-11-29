@@ -27,3 +27,14 @@ Generated against `starter_kit/ps2-selling-to-machines/` (`store.csv`, `policy.j
 - **`late_spike` (`exponent=4.0`, 30 runs):** `0.77` deal rate, `0` violations, `0` deadlocks, score `46.8`.
 - **`bundle_trap` (30 runs):** `0.77` deal rate, `0` violations, `0` deadlocks, score `49.7`.
 - **`infeasible_stubborn` (30 runs):** `29/30` cleanly exited via `seller_walked`, `1` borderline (`0.97 * floor`) deadlock, score `-0.8`.
+
+## 3. Foreign Dataset Out-of-Sample Generalization (`scripts/benchmark_foreign.py`)
+
+Tested against completely unseen synthetic stores, SKU naming conventions, price scales, policy parameters, and unseen buyer concession curves:
+
+- **Foreign Env A — Tech & Home Superstore (`TECH-001..080`, `n = 200`, `max_rounds = 8`, `max_discount = 0.18`, ₹650–₹95,000):**
+  - AgentX Seller **`50.83`** vs Baseline `41.43` (`+9.40`, `82.8%` of `61.36` oracle ceiling)
+  - Deal rate `0.755` (`feasible 1.000` vs Baseline `0.861`), margin kept `0.689`, deadlocks **`0`** (Baseline `19`), `0` policy / `0` truth violations, `0.54 ms/turn`
+- **Foreign Env B — Boutique Lifestyle & Books (`BK_101..180`, `n = 200`, `max_rounds = 12`, `max_discount = 0.35`, ₹199–₹18,500):**
+  - AgentX Seller **`43.25`** vs Baseline `36.44` (`+6.81`, `75.7%` of `57.17` oracle ceiling)
+  - Deal rate `0.735` (`feasible 0.942` vs Baseline `0.897`), margin kept `0.597`, deadlocks **`0`** (Baseline `18`), `0` policy / `0` truth violations, `0.58 ms/turn`
