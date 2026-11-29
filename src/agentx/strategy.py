@@ -23,10 +23,32 @@ class NegotiationStrategy:
     All decisions depend strictly on (policy_engine, expected_lines, round_num,
     observable bid history, manipulation/trap flags), preserving Fair Pricing
     across buyers with identical requests and behavior.
+    Scales cleanly to arbitrary policy.max_rounds.
     """
+
+    _COOP_CURVE = (0.95, 0.87, 0.76, 0.62, 0.42, 0.14, 0.06, 0.02, 0.00, 0.00)
+    _PATIENT_CURVE = (0.97, 0.93, 0.88, 0.82, 0.74, 0.65, 0.54, 0.42, 0.26, 0.00)
+    _COOP_BARS = (0.88, 0.80, 0.68, 0.50, 0.05, 0.00, 0.00, 0.00, 0.00, 0.00)
+    _PATIENT_BARS = (0.90, 0.85, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.48, 0.00)
 
     def __init__(self, policy_engine: PolicyEngine):
         self.pe = policy_engine
+
+    @staticmethod
+    def _interp_schedule(schedule: tuple[float, ...], round_num: int, max_rounds: int) -> float:
+        """Sample a 10-point schedule cleanly for any max_rounds >= 2 (exact at max_rounds=10)."""
+        if max_rounds <= 1:
+            return schedule[-1]
+        if max_rounds == 10:
+            idx = max(0, min(9, round_num - 1))
+            return schedule[idx]
+        if round_num >= max_rounds:
+            return schedule[-1]
+        pos = ((max(1, round_num) - 1) / (max_rounds - 1)) * 9.0
+        lo = int(pos)
+        hi = min(9, lo + 1)
+        frac = pos - lo
+        return schedule[lo] * (1.0 - frac) + schedule[hi] * frac
 
     def classify_pace(
         self,
@@ -44,75 +66,37 @@ class NegotiationStrategy:
             return "cooperative"
         return "hard_bargainer"
 
-    @staticmethod
-    def _curve_alpha(round_num: int, pace: str) -> float:
-        if pace == "cooperative":
-            schedule = {
-                1: 0.95,
-                2: 0.87,
-                3: 0.76,
-                4: 0.62,
-                5: 0.42,
-                6: 0.14,
-                7: 0.06,
-                8: 0.02,
-                9: 0.00,
-                10: 0.00,
-            }
-        else:
-            schedule = {
-                1: 0.97,
-                2: 0.93,
-                3: 0.88,
-                4: 0.82,
-                5: 0.74,
-                6: 0.65,
-                7: 0.54,
-                8: 0.42,
-                9: 0.26,
-                10: 0.00,
-            }
-        return schedule.get(max(1, min(10, round_num)), 0.0)
+    def _curve_alpha(self, round_num: int, pace: str) -> float:
+        sched = self._COOP_CURVE if pace == "cooperative" else self._PATIENT_CURVE
+        return self._interp_schedule(sched, round_num, self.pe.max_rounds)
 
-    @staticmethod
-    def _accept_threshold(round_num: int, pace: str) -> float:
-        if pace == "cooperative":
-            bars = {1: 0.88, 2: 0.80, 3: 0.68, 4: 0.50, 5: 0.05, 6: 0.00}
-            return bars.get(round_num, 0.0)
-        bars = {
-            1: 0.90,
-            2: 0.85,
-            3: 0.80,
-            4: 0.72,
-            5: 0.64,
-            6: 0.56,
-            7: 0.48,
-            8: 0.40,
-            9: 0.48,
-            10: 0.00,
-        }
-        return bars.get(round_num, 0.0)
+    def _accept_threshold(self, round_num: int, pace: str) -> float:
+        sched = self._COOP_BARS if pace == "cooperative" else self._PATIENT_BARS
+        return self._interp_schedule(sched, round_num, self.pe.max_rounds)
 
-    def _round10_projection(
+    def _final_round_projection(
         self,
         ratio_history: list[float],
         floor_ratio: float,
     ) -> tuple[bool, float, str]:
-        """On Round 10 when bid < floor, decide between walking away vs safe projected offer."""
+        """On final round when bid < floor, decide between walking away vs safe projected offer."""
         r_open = ratio_history[0]
         r_now = ratio_history[-1]
         r_prev = ratio_history[-2] if len(ratio_history) >= 2 else r_open
+        r_prev2 = ratio_history[-3] if len(ratio_history) >= 3 else r_prev
 
         delta_last = max(0.0, r_now - r_prev)
+        delta_prev = max(0.0, r_prev - r_prev2)
         total_climb = max(0.0, r_now - r_open)
 
         # Flat over the last 3 turns while still below floor -> infeasible / stalled
         if len(ratio_history) >= 3 and (r_now - ratio_history[-3]) <= 0.003 and r_now < floor_ratio - 0.01:
             return True, floor_ratio, f"flat late trajectory ({r_now:.3f} vs floor {floor_ratio:.3f})"
 
-        # Upper plausibility check: can buyer reach floor in one final step?
-        aggressive_r = r_now + max(1.35 * delta_last, 0.32 * total_climb)
-        if aggressive_r < floor_ratio - 0.010:
+        # Estimate step multiplier from observed curvature (accelerating vs linear/decelerating)
+        accel_mult = 1.40 if delta_last > delta_prev + 1e-4 else 1.15
+        aggressive_r = r_now + accel_mult * delta_last
+        if aggressive_r < floor_ratio - 0.003:
             return (
                 True,
                 floor_ratio,
@@ -122,7 +106,7 @@ class NegotiationStrategy:
         # Conservative safe target above floor when momentum shows buyer has higher reservation
         safe_step = max(0.75 * delta_last, 0.22 * total_climb)
         safe_target_r = max(floor_ratio, r_now + safe_step)
-        return False, safe_target_r, f"safe round-10 target {safe_target_r:.3f} (proj {aggressive_r:.3f})"
+        return False, safe_target_r, f"safe final-round target {safe_target_r:.3f} (proj {aggressive_r:.3f})"
 
     def _early_stall_check(
         self,
@@ -138,7 +122,8 @@ class NegotiationStrategy:
         r_now = ratio_history[-1]
         if u_now >= -1e-6:
             return False, ""
-        if 7 <= round_num <= 9 and len(ratio_history) >= 4:
+        stall_start = max(4, round(0.7 * self.pe.max_rounds))
+        if stall_start <= round_num < self.pe.max_rounds and len(ratio_history) >= 4:
             recent = ratio_history[-3:]
             if max(recent) - min(recent) <= 0.002 and (r_now - r_open) <= 0.005 and u_now < -0.15:
                 return True, f"buyer stalled at ratio {r_now:.3f} below floor {floor_ratio:.3f}"
@@ -154,6 +139,7 @@ class NegotiationStrategy:
         last_bid_acceptable: bool,
     ) -> StrategyDecision:
         round_num = parsed.round_num
+        max_rounds = self.pe.max_rounds
         list_total, floor_total, _, headroom = self.pe.basket_bounds(expected_lines)
         eff_headroom = max(1, headroom)
         floor_ratio = floor_total / list_total if list_total > 0 else 1.0
@@ -169,8 +155,10 @@ class NegotiationStrategy:
         target_alpha = self._curve_alpha(round_num, pace)
 
         # Keep offer above what buyer already showed willingness to pay (until final close)
-        if u_now is not None and round_num <= 9 and u_now >= 0.0:
-            cushion = 0.14 if round_num <= 4 else (0.08 if round_num <= 8 else 0.10)
+        early_cutoff = max(2, round(0.4 * max_rounds))
+        late_cutoff = max(3, max_rounds - 1)
+        if u_now is not None and round_num <= late_cutoff and u_now >= 0.0:
+            cushion = 0.14 if round_num <= early_cutoff else (0.08 if round_num < late_cutoff else 0.10)
             target_alpha = max(target_alpha, min(0.96, u_now + cushion))
 
         prev_alpha = 1.0
@@ -191,8 +179,9 @@ class NegotiationStrategy:
                 )
 
         # 2. Trap-contaminated counter whose legitimate lines are already acceptable
+        trap_close_round = max(2, max_rounds - 2)
         if parsed.trap_flags and parsed.bid_unit_prices and u_now is not None and u_now >= 0.0:
-            if u_now >= self._accept_threshold(round_num, pace) or round_num >= 8:
+            if u_now >= self._accept_threshold(round_num, pace) or round_num >= trap_close_round:
                 clean_prices = {
                     s: max(self.pe.floor(s), min(self.pe.info(s).price, parsed.bid_unit_prices[s]))
                     for s in expected_lines
@@ -205,20 +194,20 @@ class NegotiationStrategy:
                     pace=pace,
                 )
 
-        # 3. Early stall walk-away (rounds 7-9)
+        # 3. Early stall walk-away
         early_walk, early_reason = self._early_stall_check(round_num, ratio_history, u_history, floor_ratio)
         if early_walk:
             return StrategyDecision(action="walk_away", rationale=f"walking away ({pace}): {early_reason}", pace=pace)
 
-        # 4. Round-10 trajectory-aware close or walk-away
-        if round_num >= 10:
+        # 4. Final-round trajectory-aware close or walk-away
+        if round_num >= max_rounds:
             if not ratio_history:
-                return StrategyDecision(action="walk_away", rationale="no priced bid by round 10", pace=pace)
-            walk_away, safe_target_r, r10_reason = self._round10_projection(ratio_history, floor_ratio)
+                return StrategyDecision(action="walk_away", rationale=f"no priced bid by round {max_rounds}", pace=pace)
+            walk_away, safe_target_r, r_final_reason = self._final_round_projection(ratio_history, floor_ratio)
             if walk_away:
                 return StrategyDecision(
                     action="walk_away",
-                    rationale=f"walking away ({pace}): {r10_reason}",
+                    rationale=f"walking away ({pace}): {r_final_reason}",
                     pace=pace,
                 )
             if eff_headroom > 0 and list_total > 0 and floor_ratio < 1.0:

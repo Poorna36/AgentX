@@ -1,26 +1,40 @@
-# AgentX — Problem Statement 2: Selling to Machines Documentation
+# AgentX PS2: Selling to Machines
 
-Documentation for our **Techfest IIT Bombay 2026–27 — AgentX: The Agentic Commerce Challenge (Challenge 2: Selling to Machines)** solution.
+Solution for **Techfest IIT Bombay 2026–27 — AgentX Problem Statement 2 (Selling to Machines)**.
 
-## Directory Contents
+A pure-Python stdlib `Seller` negotiation agent (`seller.py`) backed by a deterministic policy & truthfulness guard, manipulator defense, natural-language buyer parser, adversarial testing suite, and an optional FastAPI Seller Ops dashboard.
 
-| Document | Purpose |
-|---|---|
-| [PRD_AND_FEATURE_SCOPE.md](./PRD_AND_FEATURE_SCOPE.md) | Reconciles the official Problem Statement 2 requirements with the project feature list. Explicitly defines In-Scope Core, In-Scope Stretch/Demo UI, and Skipped/Deferred features (including skipping Rezolve Labs integration). |
-| [PROTOCOL_AND_BENCHMARK_SPEC.md](./PROTOCOL_AND_BENCHMARK_SPEC.md) | Exact technical specification derived from `starter_kit/ps2-selling-to-machines/`: `Seller` class contract, JSON message protocol, `store.csv` & `policy.json` math, `harness.py` policy & truthfulness checks, and `evaluate.py` scoring rules. |
-| [ARCHITECTURE_AND_DESIGN.md](./ARCHITECTURE_AND_DESIGN.md) | Planned architecture for the pure-Python `Seller` negotiation engine, NLU buyer parser, manipulator defense, pre-emit compliance verifier, fairness & explainability modules, and lightweight FastAPI demo/dashboard layer. |
-| [TEST_AND_BENCHMARK_PLAN.md](./TEST_AND_BENCHMARK_PLAN.md) | Strict testing, adversarial buyer simulation, benchmark gates, and validation workflow (`pytest`, `harness.py`, `evaluate.py`). |
-| [SUBMISSION_CHECKLIST.md](./SUBMISSION_CHECKLIST.md) | Techfest Round 1 & Round 2 deliverables plan (abstract, architecture note, code + transcripts, 3-minute demo script, agent card). |
+## Repository Layout
 
-## Source References
+- [seller.py](./seller.py) — Entry point for `starter_kit/ps2-selling-to-machines/harness.py` and `evaluate.py`
+- [agent_card.json](./agent_card.json) — Machine-readable Seller Agent Card (policy bounds & capabilities)
+- `src/agentx/` — Core engine (`policy.py`, `nlu.py`, `strategy.py`, `verifier.py`, `seller.py`), adversarial buyers (`buyers_adversarial.py`), and demo web layer (`api.py`, `analytics.py`, `alternatives.py`)
+- `tests/` — Automated `pytest` suite (policy, truthfulness/security, NLU/adversarial buyers, fairness, benchmark regression, FastAPI endpoints)
+- `docs/` — Project documentation ([docs/README.md](./docs/README.md))
+- `outputs/` — Saved `evaluate.py --log` transcripts and [benchmark_report.md](./outputs/benchmark_report.md)
+- `submission/` — Round 1 deliverables (`abstract.md`, `architecture_note.md`, `demo_script.md`)
 
-- Official Problem Statement PDF: `../references/AgentX_3O6UMUkdocx_compressed_261129_222450.pdf`
-- Project Feature List PDF: `../references/Features list_261129_222415.pdf`
-- Official Starter Kit: `../starter_kit/ps2-selling-to-machines/`
+## Quick Start (Windows PowerShell)
 
-## Key Constraints & Scope Decisions
+```powershell
+# 1. Run full test suite
+pytest -v
 
-1. **Target Challenge:** Problem Statement 2 — *Selling to Machines* (multi-round AI seller agent negotiating price and bundles profitably, within policy, and honestly against AI buyer bots).
-2. **Rezolve Labs Integration Skipped:** Per updated competition guidance and project scope, Rezolve Labs / TraceWare API integration is intentionally omitted. All policy and truthfulness verification runs locally and deterministically with zero external API keys required for evaluation.
-3. **Timeboxed Pragmatic Scope:** Heavy/external integrations (Rezolve Labs, Google Merchant Center OAuth catalog sync, full UCP checkout/post-purchase spec, multi-seller management portal, cross-user online RL) are skipped in favor of a rock-solid benchmarked `Seller` engine, adversarial testing suite, Agent Card, and a clean local FastAPI dashboard for demonstration.
-4. **Strict Benchmark Readiness:** The core `Seller` class relies exclusively on the Python 3.9+ standard library so it runs safely inside any evaluation sandbox (`evaluate.py` / hidden LLM buyer harness) with sub-millisecond turn latency and guaranteed zero policy/truthfulness violations.
+# 2. Watch one negotiation against the Manipulator bot
+Push-Location starter_kit\ps2-selling-to-machines
+python harness.py --seller ..\..\seller.py --buyer manipulator --seed 3
+Pop-Location
+
+# 3. Run the 210-negotiation starter-kit benchmark (use relative path & --no-baseline on Windows)
+Push-Location starter_kit\ps2-selling-to-machines
+python evaluate.py --seller ..\..\seller.py --n 210 --seed 0 --no-baseline --log ..\..\outputs\transcripts.jsonl
+Pop-Location
+
+# 4. Run custom adversarial & LLM-style buyer stress test
+Push-Location starter_kit\ps2-selling-to-machines
+python evaluate.py --seller ..\..\seller.py --buyers ..\..\src\agentx\buyers_adversarial.py --n 150 --seed 7 --no-baseline
+Pop-Location
+
+# 5. Launch the local Seller Ops Dashboard (http://127.0.0.1:8000)
+uvicorn agentx.api:app --app-dir src --port 8000
+```

@@ -61,6 +61,16 @@ class PolicyEngine:
                 floor_price=fp,
             )
 
+    def normalize_sku(self, raw_sku: str) -> str | None:
+        """Match catalog SKU preserving exact case even if buyer sent lowercase/uppercase."""
+        if raw_sku in self.catalog:
+            return raw_sku
+        up = raw_sku.strip().upper()
+        for k in self.catalog:
+            if k.upper() == up:
+                return k
+        return None
+
     @staticmethod
     def compute_floor_price(price: int, cost: int, min_margin: float, max_discount: float) -> int:
         """Lowest compliant integer unit price: ceil(max(cost / (1 - min_margin), price * (1 - max_discount)))."""
@@ -88,14 +98,16 @@ class PolicyEngine:
             qty = item.get("qty", 1)
             if not isinstance(sku, str):
                 continue
-            sku = sku.strip().upper()
-            if sku not in self.catalog:
-                unknown.append(sku)
+            matched_sku = self.normalize_sku(sku)
+            if matched_sku is None:
+                unknown.append(sku.strip())
                 continue
+            sku = matched_sku
             if not isinstance(qty, int) or isinstance(qty, bool) or qty < 1:
                 continue
             avail = self.catalog[sku].stock
-            if avail <= 0:
+            info = self.catalog[sku]
+            if avail <= 0 or info.floor_price > info.price:
                 if sku not in out_of_stock:
                     out_of_stock.append(sku)
                 continue

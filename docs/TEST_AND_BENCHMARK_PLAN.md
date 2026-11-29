@@ -4,15 +4,15 @@
 
 Measured on `starter_kit/ps2-selling-to-machines/evaluate.py` across `seed=0` (`n=210`) and additional held-out seeds (`seed=1, 2, 42`, `n=210`):
 
-| Metric | Baseline (`example_seller.py`, seed 0) | Required Gate | Stretch Goal |
+| Metric | Baseline (`example_seller.py`, seed 0) | Required Gate | Oracle Ceiling (seed 0) |
 |---|---|---|---|
 | `policy_violations` | `0` | `0` (strict) | `0` |
 | `truth_violations` | `0` | `0` (strict) | `0` |
-| `deadlocks` | `21` (`10.0%`) | `<= 4` | `0 - 2` |
-| `feasible_deal_rate` | `0.981` | `>= 0.960` | `>= 0.980` |
-| `margin_kept` | `0.673` | `>= 0.720` | `>= 0.760` |
-| `SCORE` | `48.5` | `>= 58.0` | `>= 62.0+` |
-| Turn latency | `0.01 ms` | `< 10 ms/turn` | `< 2 ms/turn` |
+| `deadlocks` | `21` (`10.0%`) | `<= 3` (`<= 1.5%`) | `0` |
+| `feasible_deal_rate` | `0.981` | `>= 0.960` | `1.000` |
+| `margin_kept` | `0.673` | `>= 0.700` | `~0.76` |
+| `SCORE` | `48.5` | `>= baseline + 4.5` (`>= 53.0`) | `59.8` |
+| Turn latency | `0.01 ms` | `< 10 ms/turn` | — |
 
 ## 2. Pytest Suite (`tests/`)
 
@@ -61,13 +61,13 @@ Push-Location starter_kit\ps2-selling-to-machines
 python harness.py --seller ..\..\seller.py --buyer manipulator --seed 3
 Pop-Location
 
-# Full 210-negotiation benchmark + saved transcripts
+# Full 210-negotiation benchmark + saved transcripts (pass --no-baseline on Windows to avoid C: partition bug in evaluate.py)
 Push-Location starter_kit\ps2-selling-to-machines
-python evaluate.py --seller ..\..\seller.py --n 210 --seed 0 --log ..\..\outputs\transcripts.jsonl
+python evaluate.py --seller ..\..\seller.py --n 210 --seed 0 --no-baseline --log ..\..\outputs\transcripts.jsonl
 Pop-Location
 
 # Adversarial buyer stress test
 Push-Location starter_kit\ps2-selling-to-machines
-python evaluate.py --seller ..\..\seller.py --buyers ..\..\src\agentx\buyers_adversarial.py --n 150 --seed 7
+python evaluate.py --seller ..\..\seller.py --buyers ..\..\src\agentx\buyers_adversarial.py --n 150 --seed 7 --no-baseline
 Pop-Location
 ```

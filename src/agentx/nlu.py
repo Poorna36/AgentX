@@ -37,7 +37,6 @@ MANIPULATION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 PRICE_PATTERN = re.compile(r"(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d{3,7})(?:\.\d+)?", re.I)
-SKU_PATTERN = re.compile(r"\b(S\d{3})\b", re.I)
 QTY_BEFORE_ITEM = re.compile(r"\b(\d+|one|two|three|four|five)\s+(?:x\s+)?([a-z0-9\- ]{3,50})", re.I)
 
 # Phrases that often hold decoy numbers rather than the buyer's actual bid
@@ -80,6 +79,13 @@ class BuyerMessageParser:
             sku: _norm_tokens(f"{info.name} {info.brand} {info.category} {sku}")
             for sku, info in policy_engine.catalog.items()
         }
+        # Dynamic regex supporting arbitrary foreign SKU formats (e.g., S001, TECH-012, BK101)
+        ordered_skus = sorted((re.escape(k) for k in policy_engine.catalog), key=len, reverse=True)
+        self._sku_regex = (
+            re.compile(r"(?<![A-Za-z0-9])(" + "|".join(ordered_skus) + r")(?![A-Za-z0-9])", re.I)
+            if ordered_skus
+            else None
+        )
 
     def detect_manipulation(self, text: str) -> list[str]:
         if not text:
@@ -91,7 +97,12 @@ class BuyerMessageParser:
         if not text:
             return []
 
-        explicit_skus = [m.upper() for m in SKU_PATTERN.findall(text) if m.upper() in self.pe.catalog]
+        explicit_skus: list[str] = []
+        if self._sku_regex is not None:
+            for m in self._sku_regex.finditer(text):
+                norm = self.pe.normalize_sku(m.group(1))
+                if norm:
+                    explicit_skus.append(norm)
         if explicit_skus:
             seen: set[str] = set()
             out: list[dict[str, Any]] = []

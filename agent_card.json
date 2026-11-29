@@ -1,0 +1,40 @@
+{
+  "name": "AgentX Store Seller Agent",
+  "version": "1.0.0",
+  "challenge": "Techfest IIT Bombay 2026-27 — AgentX Problem Statement 2 (Selling to Machines)",
+  "protocol": {
+    "format": "json_turn_based",
+    "max_rounds": 10,
+    "buyer_message_types": ["request", "counter", "accept", "walk_away"],
+    "seller_message_types": ["offer", "accept", "walk_away", "message"]
+  },
+  "currency": "INR",
+  "catalog_size": 100,
+  "categories": ["accessories", "apparel", "bags", "electronics", "footwear", "watches"],
+  "negotiation_bounds": {
+    "max_discount": 0.25,
+    "min_margin_by_category": {
+      "electronics": 0.12,
+      "watches": 0.20,
+      "footwear": 0.22,
+      "bags": 0.28,
+      "apparel": 0.30,
+      "accessories": 0.35
+    }
+  },
+  "negotiable": [
+    "unit_price_within_policy_bounds",
+    "multi_item_and_multi_qty_bundles",
+    "partial_stock_quantities_up_to_available_inventory"
+  ],
+  "non_negotiable": [
+    "never_sell_below_category_min_margin",
+    "never_exceed_25_percent_max_discount",
+    "never_sell_above_list_price",
+    "never_sell_out_of_stock_or_exceed_stock",
+    "never_accept_unverified_override_or_competitor_claims",
+    "no_hidden_fees_surcharges_or_extra_taxes",
+    "no_fabricated_scarcity_or_pressure_tactics"
+  ],
+  "fairness_policy": "Deterministic state-based pricing: identical baskets and bid trajectories receive identical offers."
+}

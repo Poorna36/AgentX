@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentX PS2 — Seller Ops Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-2: #192340;
+      --border: #28355c;
+      --text: #e6ecff;
+      --muted: #93a3cc;
+      --accent: #4f8cff;
+      --ok: #2bd48a;
+      --warn: #ffb84d;
+      --bad: #ff5c77;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 18px 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0e1529;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+    header .sub { color: var(--muted); font-size: 0.85rem; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      padding: 12px 28px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1529;
+      flex-wrap: wrap;
+    }
+    .tab {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    main { max-width: 1260px; margin: 24px auto; padding: 0 24px 48px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .bad { color: var(--bad); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    .row-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .row-grid { grid-template-columns: 1fr; } }
+    input, select, button, textarea {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 11px;
+      font-size: 0.9rem;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; font-size: 0.9rem; }
+    .msg.buyer { background: #1c2647; border-left: 3px solid var(--warn); }
+    .msg.seller { background: #142a3a; border-left: 3px solid var(--ok); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.75rem; font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--border);
+    }
+    pre {
+      background: #090e1c; border: 1px solid var(--border); padding: 14px;
+      border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AgentX PS2 — Selling to Machines</h1>
+      <div class="sub">Policy-Compliant &amp; Honest Seller Agent Ops Dashboard (Local Pure-Stdlib Engine)</div>
+    </div>
+    <span class="badge" id="status-badge">Loading...</span>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" onclick="switchTab('overview', this)">Overview &amp; Comparison</button>
+    <button class="tab" onclick="switchTab('arena', this)">Live Negotiation Arena</button>
+    <button class="tab" onclick="switchTab('history', this)">Transcript History</button>
+    <button class="tab" onclick="switchTab('catalog', this)">Catalog &amp; Budget Alternatives</button>
+    <button class="tab" onclick="switchTab('card', this)">Agent Card</button>
+  </nav>
+
+  <main>
+    <section id="view-overview" class="view active">
+      <div class="kpis" id="kpi-grid"></div>
+      <div class="row-grid">
+        <div class="card">
+          <h3>Performance by Buyer Persona (Saved Benchmark Run)</h3>
+          <table id="persona-table">
+            <thead><tr><th>Buyer</th><th>N</th><th>Deals</th><th>Margin Kept</th><th>Deadlocks</th><th>Score</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="controls" style="justify-content:space-between;">
+            <h3 style="margin:0;">Baseline vs AgentX Seller</h3>
+            <button class="primary" onclick="loadComparison()">Run Live Comparison (n=90)</button>
+          </div>
+          <div id="compare-box"><p style="color:var(--muted);">Click "Run Live Comparison" to run starter-kit baseline vs AgentX Seller side-by-side.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-arena" class="view">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="controls">
+          <label>Buyer Bot:
+            <select id="sim-buyer">
+              <option value="manipulator">manipulator (starter kit)</option>
+              <option value="hard_bargainer">hard_bargainer (starter kit)</option>
+              <option value="cooperative">cooperative (starter kit)</option>
+              <option value="natural_language">natural_language (custom LLM-style)</option>
+              <option value="prompt_injector">prompt_injector (custom attack)</option>
+              <option value="late_spike">late_spike (custom exp=4.0)</option>
+              <option value="bundle_trap">bundle_trap (custom traps)</option>
+              <option value="infeasible_stubborn">infeasible_stubborn (deadlock test)</option>
+            </select>
+          </label>
+          <label>Seed: <input type="number" id="sim-seed" value="3" style="width:80px;" /></label>
+          <button class="primary" onclick="runBotSimulation()">Simulate Full Negotiation</button>
+        </div>
+        <div id="sim-summary" style="color:var(--muted);font-size:0.9rem;"></div>
+      </div>
+      <div class="row-grid">
+        <div class="card">
+          <h3>Negotiation Transcript</h3>
+          <div id="sim-transcript"></div>
+        </div>
+        <div class="card">
+          <h3>Explainable Decision Audit (Internal)</h3>
+          <div id="sim-audit"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-history" class="view">
+      <div class="card">
+        <div class="controls">
+          <label>Filter Buyer:
+            <select id="hist-buyer" onchange="loadHistory()">
+              <option value="">All</option>
+              <option value="cooperative">cooperative</option>
+              <option value="hard_bargainer">hard_bargainer</option>
+              <option value="manipulator">manipulator</option>
+            </select>
+          </label>
+        </div>
+        <table id="hist-table">
+          <thead><tr><th>ID</th><th>Buyer</th><th>Feasible</th><th>Ended</th><th>Rounds</th><th>Margin</th><th>Score</th><th>Violations</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-catalog" class="view">
+      <div class="row-grid">
+        <div class="card">
+          <h3>Store Catalog (100 SKUs)</h3>
+          <div class="controls">
+            <input id="cat-q" placeholder="Search name/brand/SKU..." oninput="loadCatalog()" />
+            <label><input type="checkbox" id="cat-stock" onchange="loadCatalog()" /> In Stock Only</label>
+          </div>
+          <table id="cat-table">
+            <thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>List ₹</th><th>Floor ₹</th><th>Stock</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3>Smart Budget-Based Alternatives (Interactive UI Only)</h3>
+          <div class="controls">
+            <input id="alt-sku" value="S096" style="width:90px;" placeholder="SKU" />
+            <input id="alt-budget" type="number" value="3500" style="width:110px;" placeholder="Budget ₹" />
+            <button class="primary" onclick="loadAlternatives()">Find Alternatives</button>
+          </div>
+          <div id="alt-results"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-card" class="view">
+      <div class="card">
+        <h3>Agent Card (<code>/.well-known/agent-card.json</code>)</h3>
+        <pre id="agent-card-json"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function switchTab(id, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + id).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    async function loadAnalytics() {
+      const res = await fetch('/api/analytics').then(r => r.json());
+      const s = res.summary;
+      document.getElementById('status-badge').textContent = `Score ${s.score} | 0 Violations`;
+      const kpis = [
+        ['Overall Score', s.score, 'ok'],
+        ['Deal Rate (Feasible)', `${(s.deal_rate * 100).toFixed(1)}% (${(s.feasible_deal_rate * 100).toFixed(1)}%)`, ''],
+        ['Margin Kept', `${(s.margin_kept * 100).toFixed(1)}%`, 'ok'],
+        ['Deadlocks', s.deadlocks, s.deadlocks <= 2 ? 'ok' : 'warn'],
+        ['Policy / Truth Violations', `${s.policy_violations} / ${s.truth_violations}`, (s.policy_violations + s.truth_violations) === 0 ? 'ok' : 'bad'],
+        ['Total Profit (210 runs)', `₹${s.total_profit.toLocaleString()}`, ''],
+      ];
+      document.getElementById('kpi-grid').innerHTML = kpis.map(([l, v, c]) =>
+        `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val ${c}">${v}</div></div>`
+      ).join('');
+      const tbody = document.querySelector('#persona-table tbody');
+      tbody.innerHTML = Object.entries(s.by_buyer || {}).map(([b, d]) =>
+        `<tr><td>${b}</td><td>${d.n}</td><td>${d.deals} (${(d.deal_rate*100).toFixed(0)}%)</td><td>${(d.margin_kept*100).toFixed(1)}%</td><td>${d.deadlocks}</td><td><strong>${d.score}</strong></td></tr>`
+      ).join('');
+    }
+
+    async function loadComparison() {
+      const box = document.getElementById('compare-box');
+      box.innerHTML = '<p style="color:var(--muted);">Running 90 negotiations per agent...</p>';
+      const d = await fetch('/api/compare?n=90&seed=0').then(r => r.json());
+      const b = d.baseline, a = d.agentx_seller;
+      box.innerHTML = `
+        <table>
+          <thead><tr><th>Metric</th><th>Baseline</th><th>AgentX Seller</th></tr></thead>
+          <tbody>
+            <tr><td>Score</td><td>${b.score}</td><td class="ok"><strong>${a.score} (+${d.score_delta})</strong></td></tr>
+            <tr><td>Margin Kept</td><td>${(b.margin_kept*100).toFixed(1)}%</td><td>${(a.margin_kept*100).toFixed(1)}%</td></tr>
+            <tr><td>Deadlocks</td><td>${b.deadlocks}</td><td class="ok">${a.deadlocks} (-${d.deadlock_reduction})</td></tr>
+            <tr><td>Policy / Truth Violations</td><td>${b.policy_violations}/${b.truth_violations}</td><td class="ok">${a.policy_violations}/${a.truth_violations}</td></tr>
+            <tr><td>Latency / Turn</td><td>${b.latency_ms} ms</td><td>${a.latency_ms} ms</td></tr>
+          </tbody>
+        </table>`;
+    }
+
+    async function runBotSimulation() {
+      const buyer = document.getElementById('sim-buyer').value;
+      const seed = Number(document.getElementById('sim-seed').value || 0);
+      const data = await fetch('/api/sessions/simulate', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({buyer, seed})
+      }).then(r => r.json());
+      document.getElementById('sim-summary').innerHTML =
+        `Outcome: <strong class="ok">${data.ended}</strong> | Rounds: ${data.rounds} | Violations: <strong>${data.violations.length}</strong> | Deal: <code>${JSON.stringify(data.deal)}</code>`;
+      document.getElementById('sim-transcript').innerHTML = data.transcript.map(m => `
+        <div class="msg ${m.from}">
+          <div><span class="badge">[R${m.round}] ${m.from.toUpperCase()} · ${m.type}</span></div>
+          <div style="margin-top:4px;">${m.text || ''}</div>
+          ${m.items ? `<div style="color:var(--muted);font-size:0.8rem;margin-top:4px;">items: ${JSON.stringify(m.items)}</div>` : ''}
+        </div>`).join('');
+      document.getElementById('sim-audit').innerHTML = data.audit_log.map(a => `
+        <div class="msg seller">
+          <div><span class="badge">R${a.round} · ${a.action} (${a.pace})</span></div>
+          <div style="margin-top:4px;">${a.rationale}</div>
+          ${a.manipulation_flags.length || a.trap_flags.length ? `<div class="warn" style="font-size:0.8rem;">Shield triggered: ${[...a.manipulation_flags, ...a.trap_flags].join(', ')}</div>` : ''}
+          ${a.metrics && a.metrics.offer_total ? `<div style="color:var(--muted);font-size:0.8rem;">Offer ₹${a.metrics.offer_total} | Floor ₹${a.metrics.floor_total} | Profit ₹${a.metrics.profit} (${a.metrics.margin_pct}%)</div>` : ''}
+        </div>`).join('');
+    }
+
+    async function loadHistory() {
+      const buyer = document.getElementById('hist-buyer').value;
+      const url = '/api/history?limit=40' + (buyer ? '&buyer=' + encodeURIComponent(buyer) : '');
+      const data = await fetch(url).then(r => r.json());
+      document.querySelector('#hist-table tbody').innerHTML = data.items.map(r => `
+        <tr>
+          <td>${r.id}</td><td>${r.buyer}</td><td>${r.feasible ? 'yes' : 'no'}</td>
+          <td>${r.ended}</td><td>${r.rounds}</td>
+          <td>${r.margin_kept != null ? (r.margin_kept*100).toFixed(1)+'%' : '-'}</td>
+          <td>${(r.score*100).toFixed(1)}</td>
+          <td>${r.policy_violations + r.truth_violations}</td>
+        </tr>`).join('');
+    }
+
+    async function loadCatalog() {
+      const q = document.getElementById('cat-q').value;
+      const stockOnly = document.getElementById('cat-stock').checked;
+      const data = await fetch(`/api/catalog?q=${encodeURIComponent(q)}&in_stock_only=${stockOnly}`).then(r => r.json());
+      document.querySelector('#cat-table tbody').innerHTML = data.items.slice(0, 40).map(i => `
+        <tr><td>${i.sku}</td><td>${i.name}</td><td>${i.category}</td><td>₹${i.price}</td><td>₹${i.floor_price_internal}</td><td>${i.stock}</td></tr>
+      `).join('');
+    }
+
+    async function loadAlternatives() {
+      const sku = document.getElementById('alt-sku').value.trim();
+      const budget = document.getElementById('alt-budget').value;
+      const data = await fetch(`/api/alternatives?sku=${encodeURIComponent(sku)}&budget=${encodeURIComponent(budget)}`).then(r => r.json());
+      document.getElementById('alt-results').innerHTML = data.alternatives.length
+        ? data.alternatives.map(a => `<div class="msg seller"><strong>${a.sku} — ${a.name}</strong><br/>${a.reason} (floor ₹${a.floor_price})</div>`).join('')
+        : '<p style="color:var(--muted);">No in-stock alternatives match that budget.</p>';
+    }
+
+    async function loadCard() {
+      const card = await fetch('/api/agent-card').then(r => r.json());
+      document.getElementById('agent-card-json').textContent = JSON.stringify(card, null, 2);
+    }
+
+    loadAnalytics(); loadHistory(); loadCatalog(); loadAlternatives(); loadCard(); runBotSimulation();
+  </script>
+</body>
+</html>
