@@ -29,11 +29,7 @@ class NegotiationStrategy:
     _COOP_CURVE = (0.95, 0.87, 0.76, 0.62, 0.42, 0.14, 0.06, 0.02, 0.00, 0.00)
     _PATIENT_CURVE = (0.97, 0.93, 0.88, 0.82, 0.74, 0.65, 0.54, 0.42, 0.26, 0.00)
     _COOP_BARS = (0.88, 0.80, 0.68, 0.50, 0.05, 0.00, 0.00, 0.00, 0.00, 0.00)
-    # Removed the round-9 bump (0.48 → 0.40) to prevent premature accepts on patient buyers
-    _PATIENT_BARS = (0.90, 0.85, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.40, 0.00)
-    # Fast-conceder curve: compressed version of _COOP_CURVE that closes by round 4
-    _FAST_CURVE = (0.90, 0.72, 0.42, 0.10, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00)
-    _FAST_BARS  = (0.80, 0.60, 0.30, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00)
+    _PATIENT_BARS = (0.90, 0.85, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.48, 0.00)
 
     def __init__(self, policy_engine: PolicyEngine):
         self.pe = policy_engine
@@ -67,17 +63,11 @@ class NegotiationStrategy:
         if open_u is not None and open_ratio is not None:
             if open_u >= 0.05 or open_ratio >= 0.78:
                 return "cooperative"
-        # Fast-conceder: buyer moved ≥0.15 headroom in first 2 rounds already
-        if len(u_history) >= 2 and (u_history[-1] - u_history[0]) >= 0.15 and u_history[-1] >= 0.0:
-            return "fast_conceder"
         if len(u_history) >= 3 and (u_history[-1] - u_history[0]) >= 0.15 and u_history[-1] >= -0.05:
             return "cooperative"
         return "hard_bargainer"
 
     def _curve_alpha(self, round_num: int, pace: str) -> float:
-        if pace == "fast_conceder":
-            fast_horizon = min(5, self.pe.max_rounds)
-            return self._interp_schedule(self._FAST_CURVE[:fast_horizon], round_num, fast_horizon)
         if pace == "cooperative":
             coop_horizon = min(6, self.pe.max_rounds)
             if round_num <= 6:
@@ -86,9 +76,6 @@ class NegotiationStrategy:
         return self._interp_schedule(self._PATIENT_CURVE, round_num, self.pe.max_rounds)
 
     def _accept_threshold(self, round_num: int, pace: str) -> float:
-        if pace == "fast_conceder":
-            fast_horizon = min(5, self.pe.max_rounds)
-            return self._interp_schedule(self._FAST_BARS[:fast_horizon], round_num, fast_horizon)
         if pace == "cooperative":
             coop_horizon = min(6, self.pe.max_rounds)
             if round_num <= 6:
@@ -100,7 +87,6 @@ class NegotiationStrategy:
         self,
         ratio_history: list[float],
         floor_ratio: float,
-        pace: str = "standard",
     ) -> tuple[bool, float, str]:
         """On final round when bid < floor, decide between walking away vs safe projected offer."""
         r_open = ratio_history[0]
@@ -126,12 +112,8 @@ class NegotiationStrategy:
                 f"projected max ratio {aggressive_r:.3f} below floor {floor_ratio:.3f}",
             )
 
-        # When buyer's trend clearly overshoots floor (high-reservation), aim higher
-        # Only for manipulator/hard_bargainer pace — cooperative buyers already concede enough
-        if pace in ("manipulator", "hard_bargainer") and aggressive_r >= floor_ratio + 0.05:
-            safe_step = max(0.90 * delta_last, 0.28 * total_climb)
-        else:
-            safe_step = max(0.75 * delta_last, 0.22 * total_climb)
+        # Conservative safe target above floor when momentum shows buyer has higher reservation
+        safe_step = max(0.75 * delta_last, 0.22 * total_climb)
         safe_target_r = max(floor_ratio, r_now + safe_step)
         return False, safe_target_r, f"safe final-round target {safe_target_r:.3f} (proj {aggressive_r:.3f})"
 
@@ -205,19 +187,6 @@ class NegotiationStrategy:
                     pace=pace,
                 )
 
-        # 1b. Opportunistic counter-above-bid for cooperative buyers with high opening bid
-        # When buyer bid already yields u≥0.60 on round 1, try to stay above their current bid
-        # instead of anchoring down from list price. This recovers margin when reservation >> list.
-        if (
-            pace == "cooperative"
-            and round_num == 1
-            and u_now is not None
-            and u_now >= 0.60
-            and last_bid_acceptable
-        ):
-            bump_alpha = min(0.96, u_now + 0.20)
-            target_alpha = max(target_alpha, bump_alpha)
-
         # 2. Trap-contaminated counter whose legitimate lines are already acceptable
         trap_close_round = max(2, max_rounds - 2)
         if parsed.trap_flags and parsed.bid_unit_prices and u_now is not None and u_now >= 0.0:
@@ -239,18 +208,11 @@ class NegotiationStrategy:
         if early_walk:
             return StrategyDecision(action="walk_away", rationale=f"walking away ({pace}): {early_reason}", pace=pace)
 
-        # 3b. Pre-penultimate: if pace is manipulator/hard_bargainer and buyer conceded ≥0.10
-        #     headroom in last 2 rounds, avoid jumping straight to floor — stay one step above.
-        if pace in ("manipulator", "hard_bargainer") and len(u_history) >= 2:
-            recent_climb = u_history[-1] - u_history[-2]
-            if recent_climb >= 0.10 and u_now is not None and 0.0 <= u_now < 0.08:
-                target_alpha = max(0.04, target_alpha)
-
         # 4. Final-round trajectory-aware close or walk-away
         if round_num >= max_rounds:
             if not ratio_history:
                 return StrategyDecision(action="walk_away", rationale=f"no priced bid by round {max_rounds}", pace=pace)
-            walk_away, safe_target_r, r_final_reason = self._final_round_projection(ratio_history, floor_ratio, pace)
+            walk_away, safe_target_r, r_final_reason = self._final_round_projection(ratio_history, floor_ratio)
             if walk_away:
                 return StrategyDecision(
                     action="walk_away",
