@@ -320,8 +320,16 @@
 
     async function loadAlternatives() {
       const sku = document.getElementById('alt-sku').value.trim();
-      const budget = document.getElementById('alt-budget').value;
-      const data = await fetch(`/api/alternatives?sku=${encodeURIComponent(sku)}&budget=${encodeURIComponent(budget)}`).then(r => r.json());
+      const budget = document.getElementById('alt-budget').value.trim();
+      const params = new URLSearchParams();
+      if (sku) params.set('sku', sku);
+      if (budget) params.set('budget', budget);
+      const resp = await fetch(`/api/alternatives?${params.toString()}`);
+      const data = await resp.json();
+      if (!resp.ok) {
+        document.getElementById('alt-results').innerHTML = `<p class="warn">${data.detail || 'Error loading alternatives.'}</p>`;
+        return;
+      }
       document.getElementById('alt-results').innerHTML = data.alternatives.length
         ? data.alternatives.map(a => `<div class="msg seller"><strong>${a.sku} — ${a.name}</strong><br/>${a.reason} (floor ₹${a.floor_price})</div>`).join('')
         : '<p style="color:var(--muted);">No in-stock alternatives match that budget.</p>';

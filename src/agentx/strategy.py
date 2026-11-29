@@ -27,9 +27,9 @@ class NegotiationStrategy:
     """
 
     _COOP_CURVE = (0.95, 0.87, 0.76, 0.62, 0.42, 0.14, 0.06, 0.02, 0.00, 0.00)
-    _PATIENT_CURVE = (0.97, 0.93, 0.88, 0.82, 0.74, 0.65, 0.54, 0.42, 0.26, 0.00)
+    _PATIENT_CURVE = (0.97, 0.93, 0.88, 0.82, 0.74, 0.65, 0.55, 0.43, 0.26, 0.00)
     _COOP_BARS = (0.88, 0.80, 0.68, 0.50, 0.05, 0.00, 0.00, 0.00, 0.00, 0.00)
-    _PATIENT_BARS = (0.90, 0.85, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.48, 0.00)
+    _PATIENT_BARS = (0.90, 0.85, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.40, 0.00)
 
     def __init__(self, policy_engine: PolicyEngine):
         self.pe = policy_engine
@@ -63,8 +63,13 @@ class NegotiationStrategy:
         if open_u is not None and open_ratio is not None:
             if open_u >= 0.05 or open_ratio >= 0.78:
                 return "cooperative"
-        if len(u_history) >= 3 and (u_history[-1] - u_history[0]) >= 0.15 and u_history[-1] >= -0.05:
-            return "cooperative"
+        # Promote to cooperative only if meaningful concession arrives within the early/mid horizon;
+        # prevents late-round Boulware buyers crossing floor right before deadline from losing patience guard.
+        if len(u_history) >= 3:
+            early_window = max(4, round(0.72 * self.pe.max_rounds))
+            idx = min(early_window - 1, len(u_history) - 1)
+            if (u_history[idx] - u_history[0]) >= 0.15 and u_history[idx] >= -0.05:
+                return "cooperative"
         return "hard_bargainer"
 
     def _curve_alpha(self, round_num: int, pace: str) -> float:
@@ -112,8 +117,10 @@ class NegotiationStrategy:
                 f"projected max ratio {aggressive_r:.3f} below floor {floor_ratio:.3f}",
             )
 
-        # Conservative safe target above floor when momentum shows buyer has higher reservation
-        safe_step = max(0.75 * delta_last, 0.22 * total_climb)
+        # Conservative safe target above floor when momentum shows buyer has higher reservation;
+        # strictly accelerating trajectories justify a slightly higher step without risking overshoot.
+        step_coef = 0.88 if (delta_prev > 0.005 and delta_last >= 1.20 * delta_prev) else 0.75
+        safe_step = max(step_coef * delta_last, 0.22 * total_climb)
         safe_target_r = max(floor_ratio, r_now + safe_step)
         return False, safe_target_r, f"safe final-round target {safe_target_r:.3f} (proj {aggressive_r:.3f})"
 
@@ -176,30 +183,51 @@ class NegotiationStrategy:
             prev_alpha = max(0.0, min(1.0, (prev_total - floor_total) / eff_headroom))
             target_alpha = min(target_alpha, prev_alpha)
 
-        # 1. Accept clean compliant structured bid when it clears round threshold or our target
-        if last_bid_acceptable and u_now is not None:
-            accept_bar = self._accept_threshold(round_num, pace)
-            if u_now >= accept_bar or (round_num >= 2 and u_now >= target_alpha - 0.01):
+        # 1. Unified close check: accept compliant bid or emit exact rebalanced clean counter
+        accept_bar = self._accept_threshold(round_num, pace)
+        wants_to_close = (
+            u_now is not None
+            and u_now >= 0.0
+            and (u_now >= accept_bar or (round_num >= 2 and u_now >= target_alpha - 0.01))
+        )
+        if wants_to_close:
+            if last_bid_acceptable:
                 return StrategyDecision(
                     action="accept",
                     alpha=u_now,
                     rationale=f"bid u={u_now:.3f} clears round-{round_num} threshold {accept_bar:.3f} ({pace})",
                     pace=pace,
                 )
-
-        # 2. Trap-contaminated counter whose legitimate lines are already acceptable
-        trap_close_round = max(2, max_rounds - 2)
-        if parsed.trap_flags and parsed.bid_unit_prices and u_now is not None and u_now >= 0.0:
-            if u_now >= self._accept_threshold(round_num, pace) or round_num >= trap_close_round:
-                clean_prices = {
-                    s: max(self.pe.floor(s), min(self.pe.info(s).price, parsed.bid_unit_prices[s]))
+            if parsed.bid_total is not None:
+                # Try matching buyer's exact unit prices if every expected SKU is compliant (trap-only issue)
+                if parsed.bid_unit_prices and all(
+                    self.pe.floor(s) <= parsed.bid_unit_prices.get(s, -1) <= self.pe.info(s).price
                     for s in expected_lines
-                }
+                ):
+                    clean_prices = {s: int(parsed.bid_unit_prices[s]) for s in expected_lines}
+                else:
+                    # Rebalance across valid SKUs at u_now so total <= bid_total and every SKU in [floor, list]
+                    clean_prices = self.pe.allocate_prices(expected_lines, min(1.0, max(0.0, u_now)))
+                    target_cap = int(parsed.bid_total)
+                    if last_offer_prices is not None:
+                        for sku in expected_lines:
+                            clean_prices[sku] = max(self.pe.floor(sku), min(clean_prices[sku], last_offer_prices[sku]))
+                    total_now = sum(clean_prices[s] * q for s, q in expected_lines.items())
+                    # Trim rounding excess (at most a few rupees) without breaking SKU floor
+                    if total_now > target_cap:
+                        excess = total_now - target_cap
+                        for s in sorted(expected_lines, key=lambda k: clean_prices[k] - self.pe.floor(k), reverse=True):
+                            q = expected_lines[s]
+                            avail = (clean_prices[s] - self.pe.floor(s)) * q
+                            if avail >= q and excess >= q:
+                                drop = min(avail // q, excess // q)
+                                clean_prices[s] -= drop
+                                excess -= drop * q
                 return StrategyDecision(
                     action="offer",
                     alpha=u_now,
                     unit_prices=clean_prices,
-                    rationale=f"clean counter matching valid lines while stripping traps {parsed.trap_flags}",
+                    rationale=f"rebalanced clean counter at u={u_now:.3f} matching valid total (traps={parsed.trap_flags})",
                     pace=pace,
                 )
 
@@ -224,22 +252,6 @@ class NegotiationStrategy:
                 target_alpha = min(prev_alpha, max(0.0, min(1.0, safe_alpha)))
             else:
                 target_alpha = 0.0
-
-        # 5. Text-only LLM buyer offer that already meets threshold -> respond with explicit priced offer
-        if (
-            not parsed.has_structured_bid
-            and parsed.bid_total is not None
-            and u_now is not None
-            and u_now >= self._accept_threshold(round_num, pace)
-        ):
-            offer_prices = self.pe.allocate_prices(expected_lines, min(1.0, max(0.0, u_now)))
-            return StrategyDecision(
-                action="offer",
-                alpha=u_now,
-                unit_prices=offer_prices,
-                rationale=f"text-only bid u={u_now:.3f} converted to priced offer",
-                pace=pace,
-            )
 
         offer_prices = self.pe.allocate_prices(expected_lines, target_alpha)
         if last_offer_prices is not None:
